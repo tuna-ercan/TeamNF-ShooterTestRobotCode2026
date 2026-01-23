@@ -2,8 +2,8 @@ package frc.robot.Shooter;
 
 public interface ShooterStructure {
 
-    public double getShooterRpm();
-    public double getHoodRpm();
+    public double getShooterVelocity();
+    public double getHoodVelocity();
     public double getFlyWheelRpm();
     public double getShooterCurrent();
     public double getHoodCurrent();
@@ -15,6 +15,8 @@ public interface ShooterStructure {
     public void setShooterMotorPID(double goal);
     public void setHoodMotorPID(double goal);
     public void setSubsystemPID(double shooterGoal, double hoodGoal);
+
+    public void setFlyWheelRPM(double rpm);
 
     public void update();
 }

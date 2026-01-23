@@ -28,6 +28,8 @@ public class ShooterSubsystem extends SubsystemBase {
   private final ShooterStructure shooterStructure;
   private double goalRPM;
 
+  private final TalonFX feeder = new TalonFX(ShooterConstants.FEEDER_MOTOR_CAN_ID);
+
   /** Creates a new ShooterSubsystem. */
   public ShooterSubsystem() {
     amIReal = Robot.isReal();
@@ -37,23 +39,26 @@ public class ShooterSubsystem extends SubsystemBase {
       shooterStructure = new ShooterSim();
 
     goalRPM = 0.0;
-    SmartDashboard.putNumber("Shooter Goal RPM", goalRPM);
+    SmartDashboard.putNumber("Flywheel Goal RPM", goalRPM);
+    SmartDashboard.putNumber("FeederPower", -0.1);
   }
 
   @Override
   public void periodic() {
     if (amIReal) {
       shooterStructure.update();
+      feeder.set(SmartDashboard.getNumber("FeederPower", -0.1));
     }
 
-    goalRPM = SmartDashboard.getNumber("Shooter Goal RPM", goalRPM);
-    SmartDashboard.putNumber("Shooter RPM", shooterStructure.getShooterRpm());
-    SmartDashboard.putNumber("Hood RPM", shooterStructure.getHoodRpm());
+    goalRPM = SmartDashboard.getNumber("Flywheel Goal RPM", 0.0);
+    SmartDashboard.putNumber("Shooter RPM", shooterStructure.getShooterVelocity()*60.0);
+    SmartDashboard.putNumber("Hood RPM", shooterStructure.getHoodVelocity()*60.0);
     SmartDashboard.putNumber("Flywheel RPM", shooterStructure.getFlyWheelRpm());
     SmartDashboard.putNumber("Shooter Current", shooterStructure.getShooterCurrent());
     SmartDashboard.putNumber("Hood Current", shooterStructure.getHoodCurrent());
 
-    shooterStructure.setSubsystemPID(goalRPM, goalRPM*ShooterConstants.SHOOTER_TO_HOOD_RATIO);
+    shooterStructure.setFlyWheelRPM(goalRPM);
+    
   }
 
   public void simulationPeriodic() {

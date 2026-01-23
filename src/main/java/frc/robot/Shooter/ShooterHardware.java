@@ -4,64 +4,143 @@
 
 package frc.robot.Shooter;
 
+import static edu.wpi.first.units.Units.*;
+
+import com.ctre.phoenix6.StatusCode;
+import com.ctre.phoenix6.configs.TalonFXConfiguration;
+import com.ctre.phoenix6.controls.NeutralOut;
+import com.ctre.phoenix6.controls.VelocityVoltage;
 import com.ctre.phoenix6.hardware.TalonFX;
 
+import edu.wpi.first.wpilibj.smartdashboard.SmartDashboard;
 import frc.robot.Constants.ShooterConstants;
 
 /** Add your docs here. */
 public class ShooterHardware implements ShooterStructure {
-    private final TalonFX shooterMotor = new TalonFX(ShooterConstants.SHOOTER_MOTOR_CAN_ID);
-    private final TalonFX hoodMotor = new TalonFX(ShooterConstants.HOOD_MOTOR_CAN_ID);
-    private final TalonFX feederMotor = new TalonFX(ShooterConstants.FEEDER_MOTOR_CAN_ID);
 
-    // simple backing fields for goals, PID values and last outputs
-    private double shooterGoal = 0.0;
-    private double hoodGoal = 0.0;
-    private double shooterPID = 0.0;
-    private double hoodPID = 0.0;
-    private double lastShooterOutput = 0.0;
-    private double lastHoodOutput = 0.0;
+    // Motor Values
+    private double currentShooterVelocity;
+    private double currentHoodVelocity;
+    private double shooterMotorCurrent;
+    private double hoodMotorCurrent;
+    private double flyWheelRpm;
 
-    @Override
-    public double getShooterRpm() {
-        // Placeholder: return last output as a proxy. Replace with actual sensor read.
-        return lastShooterOutput;
+    // Motors
+    private final TalonFX shooterMotor;
+    private final TalonFX hoodMotor;
+
+    // Control
+    private final VelocityVoltage shooterVelocityVoltage;
+    private final VelocityVoltage hoodVelocityVoltage;
+    private final NeutralOut shooterBrake;
+    private final NeutralOut hoodBrake;
+
+
+    public ShooterHardware() {
+        // Initialize motors here
+        shooterMotor = new TalonFX(ShooterConstants.SHOOTER_MOTOR_CAN_ID);
+        hoodMotor = new TalonFX(ShooterConstants.HOOD_MOTOR_CAN_ID);
+
+        // Motor values
+        currentShooterVelocity = 0.0;
+        currentHoodVelocity = 0.0;
+        shooterMotorCurrent = 0.0;
+        hoodMotorCurrent = 0.0;
+        flyWheelRpm = 0.0;
+
+        shooterVelocityVoltage = ShooterConstants.shooterVelocityControl;
+        hoodVelocityVoltage = ShooterConstants.hoodVelocityControl;
+        shooterBrake = ShooterConstants.shooterBrake;
+        hoodBrake = ShooterConstants.hoodBrake;
+
+
+        /* Retry config apply up to 5 times, report if failure */
+        StatusCode status = StatusCode.StatusCodeNotInitialized;
+        for (int i = 0; i < 5; ++i) {
+            status = shooterMotor.getConfigurator().apply(ShooterConstants.shooterConfigs);
+            if (status.isOK()) break;
+        }
+        if (!status.isOK()) {
+            System.out.println("Could not apply configs, error code: " + status.toString());
+        }
+        status = StatusCode.StatusCodeNotInitialized;
+        for (int i = 0; i < 5; ++i) {
+            status = hoodMotor.getConfigurator().apply(ShooterConstants.hoodConfigs);
+            if (status.isOK()) break;
+        }
+        if (!status.isOK()) {
+            System.out.println("Could not apply configs, error code: " + status.toString());
+        }
+    }
+
+    private void updateVariables() {
+        currentShooterVelocity = shooterMotor.getVelocity().getValueAsDouble();
+        currentHoodVelocity = hoodMotor.getVelocity().getValueAsDouble();
+        shooterMotorCurrent = shooterMotor.getStatorCurrent().getValueAsDouble();
+        hoodMotorCurrent = hoodMotor.getStatorCurrent().getValueAsDouble();
+        flyWheelRpm = (currentShooterVelocity*60)/ShooterConstants.SHOOTER_GEAR_REDUCTION; 
+
+        SmartDashboard.putNumber("ShooterRPS", shooterMotor.getVelocity().getValueAsDouble());
+    }
+
+        public void updateShooterPID()
+    {
+        shooterMotor.getConfigurator().refresh(
+            ShooterConstants.shooterPIDConfigs
+                .withKV(SmartDashboard.getNumber("HoodKV", 0))
+                .withKS(SmartDashboard.getNumber("HoodKS", 0))
+                .withKP(SmartDashboard.getNumber("HoodKP", 0))
+        );
+    }
+
+    public void updateHoodPID()
+    {
+        hoodMotor.getConfigurator().refresh(
+            ShooterConstants.shooterPIDConfigs
+                .withKV(SmartDashboard.getNumber("HoodKV", 0))
+                .withKS(SmartDashboard.getNumber("HoodKS", 0))
+                .withKP(SmartDashboard.getNumber("HoodKP", 0))
+        );
     }
 
     @Override
-    public double getHoodRpm() {
+    public double getShooterVelocity() {
         // Placeholder: return last output as a proxy. Replace with actual sensor read.
-        return lastHoodOutput;
+        return currentShooterVelocity;
+    }
+
+    @Override
+    public double getHoodVelocity() {
+        // Placeholder: return last output as a proxy. Replace with actual sensor read.
+        return currentHoodVelocity;
     }
 
     @Override
     public double getFlyWheelRpm() {
         // Alias for shooter RPM; replace with actual flywheel sensor if different.
-        return getShooterRpm();
+        return flyWheelRpm;
     }
 
     @Override
     public double getShooterCurrent() {
         // Placeholder: no current read implemented yet.
-        return 0.0;
+        return shooterMotorCurrent;
     }
 
     @Override
     public double getHoodCurrent() {
         // Placeholder: no current read implemented yet.
-        return 0.0;
+        return hoodMotorCurrent;
     }
 
     @Override
     public void setShooterMotor(double power) {
-        lastShooterOutput = power;
-        // TODO: actually command shooterMotor using Phoenix6 API in update() or here.
+        shooterMotor.set(power);
     }
 
     @Override
     public void setHoodMotor(double power) {
-        lastHoodOutput = power;
-        // TODO: actually command hoodMotor using Phoenix6 API in update() or here.
+        hoodMotor.set(power);
     }
 
     @Override
@@ -72,16 +151,12 @@ public class ShooterHardware implements ShooterStructure {
 
     @Override
     public void setShooterMotorPID(double goal) {
-        shooterPID = goal;
-        shooterGoal = goal;
-        // TODO: implement PID control to convert goal -> motor output.
+        shooterMotor.setControl(shooterVelocityVoltage.withVelocity(goal));
     }
 
     @Override
     public void setHoodMotorPID(double goal) {
-        hoodPID = goal;
-        hoodGoal = goal;
-        // TODO: implement PID control to convert goal -> motor output.
+        hoodMotor.setControl(hoodVelocityVoltage.withVelocity(goal));
     }
 
     @Override
@@ -91,10 +166,14 @@ public class ShooterHardware implements ShooterStructure {
     }
 
     @Override
+    public void setFlyWheelRPM(double rpm) {
+        double rps = (rpm / 60.0) * ShooterConstants.SHOOTER_GEAR_REDUCTION;
+        setShooterMotorPID(rps);
+        setHoodMotorPID(rps * ShooterConstants.SHOOTER_TO_HOOD_RATIO);
+    }
+
+    @Override   
     public void update() {
-        // Apply last outputs to hardware here when ready to integrate real motor commands.
-        // Example: use Phoenix6 API to set percent outputs or closed-loop targets.
-        // e.g. (pseudocode) shooterMotor.set(ControlMode.PercentOutput, lastShooterOutput);
-        // Keep update() empty for now to remain compile-safe.
+        updateVariables();
     }
 }
