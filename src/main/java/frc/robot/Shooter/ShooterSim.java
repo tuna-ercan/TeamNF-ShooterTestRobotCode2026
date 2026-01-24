@@ -1,8 +1,12 @@
 package frc.robot.Shooter;
 
 import org.opencv.features2d.FastFeatureDetector;
+import static edu.wpi.first.units.Units.*;
+
+import java.time.Period;
 
 import com.ctre.phoenix6.StatusCode;
+import com.ctre.phoenix6.Utils;
 import com.ctre.phoenix6.controls.NeutralOut;
 import com.ctre.phoenix6.controls.VelocityVoltage;
 import com.ctre.phoenix6.hardware.TalonFX;
@@ -12,12 +16,15 @@ import com.ctre.phoenix6.sim.TalonFXSimState.MotorType;
 
 import edu.wpi.first.math.controller.PIDController;
 import edu.wpi.first.math.numbers.N1;
+import edu.wpi.first.math.numbers.N2;
 import edu.wpi.first.math.system.LinearSystem;
 import edu.wpi.first.math.system.plant.DCMotor;
 import edu.wpi.first.math.system.plant.LinearSystemId;
 import edu.wpi.first.wpilibj.Encoder;
+import edu.wpi.first.wpilibj.Notifier;
 import edu.wpi.first.wpilibj.RobotController;
 import edu.wpi.first.wpilibj.motorcontrol.PWMTalonFX;
+import edu.wpi.first.wpilibj.simulation.DCMotorSim;
 import edu.wpi.first.wpilibj.simulation.EncoderSim;
 import edu.wpi.first.wpilibj.simulation.FlywheelSim;
 import edu.wpi.first.wpilibj.simulation.PWMSim;
@@ -46,15 +53,23 @@ public class ShooterSim implements ShooterStructure
     private final NeutralOut shooterBrake;
     private final NeutralOut hoodBrake;
 
-    // Simulation
-    private final TalonFXSimState shooterMotorSim;
-    private final TalonFXSimState hoodMotorSim;
-    
-    private final LinearSystem<N1, N1, N1> shooterSystem;
-    private final FlywheelSim shooterFlywheelSim;
+    // Simulations
+    private final DCMotor shDcMotor = DCMotor.getKrakenX60(1);
+    private final LinearSystem<N2, N1, N2> shFlywheelSystem;
+    private final DCMotorSim shFlywheelSim;
 
-    private final LinearSystem<N1, N1, N1> hoodSystem;
-    private final FlywheelSim hoodFlywheelSim;
+    private final DCMotor hoodDcMotor = DCMotor.getKrakenX60(1);
+    private final LinearSystem<N2, N1, N2> hoodSystem;
+    private final DCMotorSim hoodFlywheelSim;
+
+
+    private static final double kSimLoopPeriod = 0.002; // 2 ms
+    private Notifier simNotifier = null;
+    private double lastSimTime = 0.0;
+
+    private boolean isSimulationInitialized = false;
+
+    private double kGear = 1.0;
 
     public ShooterSim() {
         // Initialize motors here
@@ -92,36 +107,30 @@ public class ShooterSim implements ShooterStructure
             System.out.println("Could not apply configs, error code: " + status.toString());
         }
 
-        // Simulation devices
-        shooterMotorSim = shooterMotor.getSimState();
-        shooterMotorSim.setMotorType(MotorType.KrakenX60);
-        shooterMotorSim.Orientation = ChassisReference.CounterClockwise_Positive;
-
-        hoodMotorSim = hoodMotor.getSimState();
-        hoodMotorSim.setMotorType(MotorType.KrakenX60);
-        hoodMotorSim.Orientation = ChassisReference.CounterClockwise_Positive;
-
         // Flywheel systems and sims
-        shooterSystem = LinearSystemId.createFlywheelSystem(
-            DCMotor.getKrakenX60(1),
+        shFlywheelSystem = LinearSystemId.createDCMotorSystem(
+            shDcMotor,
             ShooterConstants.SHOOTER_MOMENT_OF_INERTIA,
-            ShooterConstants.SHOOTER_GEAR_REDUCTION
-        );
-        shooterFlywheelSim = new FlywheelSim(shooterSystem, DCMotor.getKrakenX60(1), 0.0);
+            ShooterConstants.SHOOTER_GEAR_REDUCTION);
 
-        hoodSystem = LinearSystemId.createFlywheelSystem(
-            DCMotor.getKrakenX60(1),
+        shFlywheelSim = new DCMotorSim(shFlywheelSystem, shDcMotor);
+
+        hoodSystem = LinearSystemId.createDCMotorSystem(
+            hoodDcMotor,
             ShooterConstants.HOOD_MOMENT_OF_INERTIA,
-            ShooterConstants.HOOD_GEAR_REDUCTION
-        );
-        hoodFlywheelSim = new FlywheelSim(hoodSystem, DCMotor.getKrakenX60(1), 0.0);
+            ShooterConstants.HOOD_GEAR_REDUCTION);
+        hoodFlywheelSim = new DCMotorSim(hoodSystem, hoodDcMotor);
+
+        if (Utils.isSimulation() && useNotif) {
+            startSimThread();
+        }
     }
 
     private void updateVariables() {
-        hoodMotorCurrent = hoodFlywheelSim.getCurrentDrawAmps();
-        shooterMotorCurrent = shooterFlywheelSim.getCurrentDrawAmps();
-        currentHoodVelocity = hoodFlywheelSim.getAngularVelocityRadPerSec();
-        currentShooterVelocity = shooterFlywheelSim.getAngularVelocityRadPerSec();
+        hoodMotorCurrent = hoodMotor.getStatorCurrent().getValueAsDouble();
+        shooterMotorCurrent = shooterMotor.getStatorCurrent().getValueAsDouble();
+        currentHoodVelocity = hoodMotor.getRotorVelocity().getValueAsDouble();
+        currentShooterVelocity = shooterMotor.getRotorVelocity().getValueAsDouble();
         flyWheelRpm = currentShooterVelocity*60;
         flyWheelRpm /= ShooterConstants.SHOOTER_GEAR_REDUCTION;
     }
@@ -187,77 +196,112 @@ public class ShooterSim implements ShooterStructure
     @Override
     public void setFlyWheelRPM(double rpm) {
         double rps = rpm / 60.0;
-        rps *= ShooterConstants.SHOOTER_GEAR_REDUCTION;
+        rps = rps * ShooterConstants.SHOOTER_GEAR_REDUCTION;
         setShooterMotorPID(rps);
         setHoodMotorPID(rps * ShooterConstants.SHOOTER_TO_HOOD_RATIO);
     }
 
-    private int sampleSize = 1000;
-    private double[] shooterInversionValues = new double[sampleSize];
-    private double[] hoodInversionValues = new double[sampleSize];
-    private int inversionIndex = 0;
-
-    public double sum(double[] values) {
-    double sum = 0;
-    for (double v : values) {
-        sum += v;
-    }
-
-    return sum;
-}
-
+    private final boolean useNotif = false;
+    
     @Override
     public void update() {
+        if (!isSimulationInitialized && !useNotif) {
+            isSimulationInitialized = true;
+            shooterMotor.getSimState().Orientation = ChassisReference.CounterClockwise_Positive;
+            shooterMotor.getSimState().setMotorType(TalonFXSimState.MotorType.KrakenX60);
 
-        if (shooterInversionValues[0] == 0.0) {
-            for (int i = 0; i < sampleSize; i++) {
-                shooterInversionValues[i] = 1.0;
-                hoodInversionValues[i] = 1.0;
-            }
+            hoodMotor.getSimState().Orientation = ChassisReference.CounterClockwise_Positive;
+            hoodMotor.getSimState().setMotorType(TalonFXSimState.MotorType.KrakenX60);
         }
-        
-        shooterMotorSim.setSupplyVoltage(12.0);
-        hoodMotorSim.setSupplyVoltage(12.0);
+        else if (Utils.isSimulation() && !useNotif) {
+            final var shooterSimState = shooterMotor.getSimState();
+            final var hoodSimState = hoodMotor.getSimState();
 
-        double shooterInversion = shooterMotor.getClosedLoopError().getValueAsDouble() >= 0 ? 1.0 : -1.0;
-        shooterInversionValues[inversionIndex] = shooterInversion;
-        
-        double hoodInversion = hoodMotor.getClosedLoopError().getValueAsDouble() >= 0 ? 1.0 : -1.0;
-        hoodInversionValues[inversionIndex] = hoodInversion;
+            /* First set the supply voltage of all the devices */
+            shooterSimState.setSupplyVoltage(RobotController.getBatteryVoltage());
+            hoodSimState.setSupplyVoltage(RobotController.getBatteryVoltage());
+            /* Then calculate the new velocity of the simulated flywheel */
+            shFlywheelSim.setInputVoltage(shooterSimState.getMotorVoltage());
+            shFlywheelSim.update(kSimLoopPeriod);
+            hoodFlywheelSim.setInputVoltage(hoodSimState.getMotorVoltage());
+            hoodFlywheelSim.update(kSimLoopPeriod);
 
-        inversionIndex = (inversionIndex + 1) % sampleSize;
+            /* Apply the new rotor velocity to the motors (before gear ratio) */
+            shooterSimState.setRawRotorPosition(
+                shFlywheelSim.getAngularPosition().times(ShooterConstants.SHOOTER_GEAR_REDUCTION));
 
-        double shAvg = sum(shooterInversionValues);
-        double hdAvg = sum(hoodInversionValues);
-        boolean isShooterInverted = shAvg < sampleSize/2;
-        boolean isHoodInverted = hdAvg < sampleSize/2;
+            shooterSimState.setRotorVelocity(
+                shFlywheelSim.getAngularVelocity().times(ShooterConstants.SHOOTER_GEAR_REDUCTION));
 
-        double hoodOutput = hoodMotorSim.getMotorVoltage() * (isHoodInverted ? -1.0 : 1.0);
-        double shooterOutput = shooterMotorSim.getMotorVoltage() * (isShooterInverted ? -1.0 : 1.0);
+            hoodSimState.setRawRotorPosition(
+                hoodFlywheelSim.getAngularPosition().times(ShooterConstants.HOOD_GEAR_REDUCTION));
 
-        
-        // Update the shooter simulation
-        shooterFlywheelSim.setInputVoltage(shooterOutput);
-        shooterFlywheelSim.update(0.02);
+            hoodSimState.setRotorVelocity(
+                hoodFlywheelSim.getAngularVelocity().times(ShooterConstants.HOOD_GEAR_REDUCTION));
 
-        // Update the shooter encoder simulation
-        shooterMotorSim.setRotorVelocity(shooterFlywheelSim.getAngularVelocityRadPerSec() * ShooterConstants.SHOOTER_GEAR_REDUCTION);
+            SmartDashboard.putNumber("Sim Shooter Output", shooterSimState.getMotorVoltage());
+            SmartDashboard.putNumber("Sim Hood Output", hoodSimState.getMotorVoltage());
 
-        // Update the hood simulation
-        hoodFlywheelSim.setInputVoltage(hoodOutput);
-        hoodFlywheelSim.update(0.02);
-        
-        // Update the hood encoder simulation
-        hoodMotorSim.setRotorVelocity(hoodFlywheelSim.getAngularVelocityRadPerSec() * ShooterConstants.HOOD_GEAR_REDUCTION);
+            SmartDashboard.putString("Shooter Motor", shooterMotor.getClosedLoopError().toString() 
+                                        + " " + shooterMotor.getClosedLoopOutput().toString()
+                                        + " " + shooterMotor.getClosedLoopReference().toString());
+            SmartDashboard.putString("Hood Motor", hoodMotor.getClosedLoopError().toString()
+                                        + " " + hoodMotor.getClosedLoopOutput().toString()
+                                        + " " + hoodMotor.getClosedLoopReference().toString());
 
-        updateVariables();
+            SmartDashboard.putString("Test", (shFlywheelSim.getAngularVelocityRPM()/60) + " " + shooterMotor.getRotorVelocity());
 
-        SmartDashboard.putNumber("Sim Shooter Output", shooterOutput);
-        SmartDashboard.putNumber("Sim Hood Output", hoodOutput);
-
-        SmartDashboard.putString("Hood Motor", hoodMotor.getClosedLoopError().toString() 
-                                                                + " " + hoodMotor.getClosedLoopOutput().toString());
-        SmartDashboard.putNumber("Shooter Motor", shAvg);
-
+            updateVariables();
+        }
     }
+
+    private void startSimThread() {
+        simNotifier = new Notifier(() -> {
+            double currentTime = Utils.getCurrentTimeSeconds();
+            double dt = currentTime - lastSimTime;
+            lastSimTime = currentTime;
+            
+            final var shooterSimState = shooterMotor.getSimState();
+            final var hoodSimState = hoodMotor.getSimState();
+
+            /* First set the supply voltage of all the devices */
+            shooterSimState.setSupplyVoltage(RobotController.getBatteryVoltage());
+            hoodSimState.setSupplyVoltage(RobotController.getBatteryVoltage());
+            /* Then calculate the new velocity of the simulated flywheel */
+            shFlywheelSim.setInputVoltage(shooterSimState.getMotorVoltage());
+            shFlywheelSim.update(dt);
+            hoodFlywheelSim.setInputVoltage(hoodSimState.getMotorVoltage());
+            hoodFlywheelSim.update(dt);
+
+            /* Apply the new rotor velocity to the motors (before gear ratio) */
+            shooterSimState.setRawRotorPosition(
+                shFlywheelSim.getAngularPositionRad() * ShooterConstants.SHOOTER_GEAR_REDUCTION);
+
+            shooterSimState.setRotorVelocity(
+                shFlywheelSim.getAngularVelocityRadPerSec() * ShooterConstants.SHOOTER_GEAR_REDUCTION);
+
+            hoodSimState.setRawRotorPosition(
+                hoodFlywheelSim.getAngularPositionRad() * ShooterConstants.HOOD_GEAR_REDUCTION);
+
+            hoodSimState.setRotorVelocity(
+                hoodFlywheelSim.getAngularVelocityRadPerSec() * ShooterConstants.HOOD_GEAR_REDUCTION);
+
+            SmartDashboard.putNumber("Sim Shooter Output", shooterSimState.getMotorVoltage());
+            SmartDashboard.putNumber("Sim Hood Output", hoodSimState.getMotorVoltage());
+
+            SmartDashboard.putString("Shooter Motor", shooterMotor.getClosedLoopError().toString() 
+                                        + " " + shooterMotor.getClosedLoopOutput().toString()
+                                        + " " + shooterMotor.getClosedLoopReference().toString());
+            SmartDashboard.putString("Hood Motor", hoodMotor.getClosedLoopError().toString()
+                                        + " " + hoodMotor.getClosedLoopOutput().toString()
+                                        + " " + hoodMotor.getClosedLoopReference().toString());
+
+            SmartDashboard.putString("Test", shFlywheelSim.getAngularVelocityRadPerSec() + " " + shooterMotor.getRotorVelocity());
+
+            updateVariables();
+        });
+        lastSimTime = Utils.getCurrentTimeSeconds();
+        simNotifier.startPeriodic(kSimLoopPeriod);
+    }
+
 }

@@ -2,6 +2,8 @@ package frc.robot;
 
 import javax.crypto.interfaces.PBEKey;
 
+import com.ctre.phoenix6.configs.CurrentLimitsConfigs;
+import com.ctre.phoenix6.configs.FeedbackConfigs;
 import com.ctre.phoenix6.configs.MotorOutputConfigs;
 import com.ctre.phoenix6.configs.Slot0Configs;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
@@ -28,19 +30,19 @@ public class Constants {
         private static final double HOOD_MASS = 15*20/1000; // Mass of the hood in kg
         private static final double HOOD_RADIUS = (2*2.54)/2/100; // Radius of the hood in meters
 
-        public static final double SHOOTER_MOMENT_OF_INERTIA = 0.002;//; 0.5*SHOOTER_FLYWHEEL_MASS*Math.pow(SHOOTER_FLYWHEEL_RADIUS, 2); // Moment of inertia of the flywheel
-        public static final double HOOD_MOMENT_OF_INERTIA = 0.001;//; 0.5*HOOD_MASS*Math.pow(HOOD_RADIUS, 2); // Moment of inertia of the hood
+        public static final double SHOOTER_MOMENT_OF_INERTIA = 0.0004;//; 0.5*SHOOTER_FLYWHEEL_MASS*Math.pow(SHOOTER_FLYWHEEL_RADIUS, 2); // Moment of inertia of the flywheel
+        public static final double HOOD_MOMENT_OF_INERTIA = 0.0004;//; 0.5*HOOD_MASS*Math.pow(HOOD_RADIUS, 2); // Moment of inertia of the hood
 
         // Motor Configurations
         public static final double SHOOTER_KS = 0.24;
-        public static final double SHOOTER_KV = 0.0;
-        public static final double SHOOTER_KP = 0.25;
+        public static final double SHOOTER_KV = 0.12;
+        public static final double SHOOTER_KP = 1;
         public static final double SHOOTER_KI = 0.0;
         public static final double SHOOTER_KD = 0.0; 
 
         public static final double HOOD_KS = 0.24;
-        public static final double HOOD_KV = 0.0;
-        public static final double HOOD_KP = 0.25;
+        public static final double HOOD_KV = 0.12;
+        public static final double HOOD_KP = 1;
         public static final double HOOD_KI = 0.0;
         public static final double HOOD_KD = 0.0;
 
@@ -57,9 +59,16 @@ public class Constants {
         .withPeakForwardVoltage(8)
         .withPeakReverseVoltage(-8);
 
+        public static final CurrentLimitsConfigs shooterCurrentLimits = new CurrentLimitsConfigs()
+        .withSupplyCurrentLimitEnable(true)
+        .withSupplyCurrentLimit(20)
+        .withStatorCurrentLimit(20);
+
         public static final TalonFXConfiguration shooterSimConfigs = new TalonFXConfiguration()
                 .withSlot0(shooterPIDConfigs)
-                .withVoltage(shooterVoltageConfigs);
+                .withVoltage(shooterVoltageConfigs)
+                .withCurrentLimits(shooterCurrentLimits)
+                .withFeedback(new FeedbackConfigs().withSensorToMechanismRatio(1.0));
 
         public static final TalonFXConfiguration shooterConfigs = shooterSimConfigs.clone()
                 .withMotorOutput(shooterOutputConfig);
@@ -84,7 +93,8 @@ public class Constants {
 
         public static final TalonFXConfiguration hoodConfigs = new TalonFXConfiguration()
                 .withSlot0(hoodPIDConfigs)
-                .withVoltage(hoodVoltageConfigs);
+                .withVoltage(hoodVoltageConfigs)
+                .withCurrentLimits(shooterCurrentLimits);
 
         public static final VelocityVoltage hoodVelocityControl = new VelocityVoltage(0)
                                                                             .withSlot(0)
